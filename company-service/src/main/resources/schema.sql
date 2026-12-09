@@ -17,3 +17,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_companies_owner_id
 -- defer-datasource-initialization이라 Hibernate가 컬럼을 추가한 뒤 실행된다. 재시작해도 결과가 같다.
 UPDATE company_service.p_companies SET version = 0 WHERE version IS NULL;
 UPDATE company_service.p_products SET version = 0 WHERE version IS NULL;
+
+-- 상품 목록 조회 (업체별·허브별, 최신순). 상품 FK(company_id)에는 PostgreSQL이 인덱스를 자동으로 만들지 않아
+-- 업체 하나의 상품 목록·count도 상품 전체를 훑었다. 정렬 키 뒤에 product_id를 붙인 이유: toStablePageable이
+-- 정렬 끝에 id를 덧붙이므로 인덱스 순서와 같아야 정렬 단계 없이 앞 20건만 읽고 멈춘다
+-- 100만 행 측정(study/product-list-index): 동시 16요청에서 업체별 p95 약 1.1초 → 10ms, 허브별 약 1.6초 → 42ms
+CREATE INDEX IF NOT EXISTS idx_products_company_created
+    ON company_service.p_products (company_id, created_at DESC, product_id)
+    WHERE deleted_at IS NULL;
+
+-- 허브별 목록: 허브는 업체 테이블에만 있어 상품 최신순 인덱스를 따라 읽으며 업체 허브를 확인한다
+-- (상품에 hub_id를 복제하면 더 빠르지만 업체의 허브 변경마다 소속 상품을 모두 고쳐야 해서 택하지 않음)
+CREATE INDEX IF NOT EXISTS idx_products_created
+    ON company_service.p_products (created_at DESC, product_id)
+    WHERE deleted_at IS NULL;
