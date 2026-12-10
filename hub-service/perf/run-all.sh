@@ -22,7 +22,7 @@
 #   COOLDOWN     회차 사이 쉬는 시간(초) (기본 30)
 #   MULTIPLIERS  S 정점 배수 (기본 "1 2 4")
 #   CAPS         S·D 동시 상한 (기본 "200 600" = order 1대·3대)
-#   STALLS       D 지연 시간(초) (기본 "3 10")
+#   STALLS       D 지연 시간(초) (기본 "3 10 20")
 #   WARMUP·DURATION  1단계 예열·측정 시간 (기본 30s·2m)
 #   CAP_A·CAP_B  처리 능력을 직접 줄 때 (1단계를 건너뛸 때)
 #
@@ -42,7 +42,7 @@ REPEAT=${REPEAT:-3}
 COOLDOWN=${COOLDOWN:-30}
 MULTIPLIERS=${MULTIPLIERS:-"1 2 4"}
 CAPS=${CAPS:-"200 600"}
-STALLS=${STALLS:-"3 10"}
+STALLS=${STALLS:-"3 10 20"}
 WARMUP=${WARMUP:-30s}
 DURATION=${DURATION:-2m}
 SKIP_WARMUP_RUNS=${SKIP_WARMUP_RUNS:-0}
