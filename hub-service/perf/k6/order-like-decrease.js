@@ -29,6 +29,10 @@
 //   BG_MAX_VUS    S 배경 부하의 동시 상한 (기본 20). 몰림과 배경이 같은 order 스레드를 나눠 쓴다고 보고 MAX_VUS 안에서 나눈다
 //   SPREAD_COUNT  다른 상품 수 (seed.sql의 spread_count와 같아야 함, 기본 1000)
 //
+// S·D는 VU를 상한만큼 미리 만들어 둔다(preAllocatedVUs = maxVUs). 모자랄 때 k6가 VU를 새로 만드는 속도가 늦어,
+// 상한에 닿기 전에도 주문을 못 보내는(dropped_iterations) 일이 시험 실행에서 생겼다 (D, 초당 20건, 미리 50개 → 37건 누락).
+// 미리 다 만들어 두면 dropped_iterations는 "동시 상한(order 스레드) 때문에 못 보낸 주문"만 뜻한다
+//
 // 결과 기록
 //   - 모든 요청에 kind(decrease_first·decrease_retry·restore)와 product(hot·other) 태그
 //   - orders 카운터: 주문 결과별 개수 (result 태그)
@@ -117,7 +121,7 @@ function buildScenarios() {
             { duration: '30s', target: peak },
             { duration: '15s', target: 0 },
           ],
-          preAllocatedVUs: Math.min(maxVus - bgMaxVus, Math.max(10, peak)),
+          preAllocatedVUs: maxVus - bgMaxVus,
           maxVUs: maxVus - bgMaxVus,
           gracefulStop: '40s',
           exec: 'hotOrder',
@@ -129,7 +133,7 @@ function buildScenarios() {
           rate: bgRate,
           timeUnit: '1s',
           duration: '50s',
-          preAllocatedVUs: Math.min(bgMaxVus, Math.max(2, bgRate)),
+          preAllocatedVUs: bgMaxVus,
           maxVUs: bgMaxVus,
           gracefulStop: '40s',
           exec: 'spreadOrder',
@@ -146,7 +150,7 @@ function buildScenarios() {
           rate: requiredNumber('RATE'),
           timeUnit: '1s',
           duration: __ENV.D_DURATION || '120s',
-          preAllocatedVUs: Math.min(maxVus, 50),
+          preAllocatedVUs: maxVus,
           maxVUs: maxVus,
           gracefulStop: '40s',
           exec: 'hotOrder',
