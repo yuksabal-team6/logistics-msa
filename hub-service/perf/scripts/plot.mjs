@@ -11,7 +11,8 @@
 //   s-timeline-<조건>.svg     S 초별: 끝난 주문(품귀 성공·재고 부족·다른 상품) / 응답 p95(품귀·다른 상품) / 커넥션 풀 대기
 //   s-other-p95.svg           S 다른 상품 응답 p95 (배수 × 상한)
 //   d-timeline-cap<N>.svg     D 초별 hub 요청(첫 차감·재시도·복원) + 시간 초과, 지연 3·10·20초를 위아래로
-// 대표 회차: 조건마다 3회 중 핵심 지표가 중앙값인 회차 (S: 다른 상품 p95, D: 줄 해소 시간). 그래프 제목에 회차를 적는다
+// 대표 회차: 조건마다 회차 중 핵심 지표가 중앙값인 회차 (S: 다른 상품 p95, D: 줄 해소 시간). 그래프 제목에 회차를 적는다
+// 그래프 문구의 조건(예열·측정 시간, 회차 수, 배경 부하)은 summary.json에서 읽는다. 결과 해석은 README에 둔다
 //
 // 색 (데이터 시각화 기준 팔레트, 색각 이상 구분 검증 통과)
 //   계열 1 파랑 #257de0, 2 주황 #f47230, 3 청록 #00b894. 시간 초과는 상태색(위험) #dc3c3d에 이름표를 함께 단다
@@ -20,6 +21,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const C = {
   s1: '#257de0', s2: '#f47230', s3: '#00b894', critical: '#dc3c3d',
@@ -37,7 +39,8 @@ if (!NAME) {
   console.error('사용법: node scripts/plot.mjs <측정 이름> [--compare <다른 측정 이름>]');
   process.exit(1);
 }
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', 'results');
+// fileURLToPath: 경로에 공백이 있어도 %20 같은 인코딩 없이 실제 경로로 바꾼다
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'results');
 
 function loadRuns(name) {
   return fs.readdirSync(root)
@@ -75,10 +78,23 @@ function median(v) {
   return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
 }
 // 핵심 지표가 중앙값인 회차 (같으면 회차 번호가 앞선 것)
+// 지표가 없는 회차(null, 예: 관측 구간 안에 줄이 해소되지 않음)는 0으로 보지 않고 고르는 대상에서 뺀다.
+// 모든 회차가 null이면 회차 번호가 앞선 것을 쓰고, 그래프에 미관측으로 표시한다
 function representative(list, metric) {
-  const sorted = [...list].sort((a, b) => (metric(a.s) ?? 0) - (metric(b.s) ?? 0) || a.run.localeCompare(b.run));
+  const observed = list.filter((r) => Number.isFinite(metric(r.s)));
+  const pool = observed.length ? observed : list;
+  const sorted = [...pool].sort((a, b) => (metric(a.s) ?? 0) - (metric(b.s) ?? 0) || a.run.localeCompare(b.run));
   return sorted[Math.floor((sorted.length - 1) / 2)];
 }
+// k6 시간 값(30s, 2m)을 그래프 문구로
+const durText = (v) => String(v ?? '?').replace(/^(\d+(?:\.\d+)?)m$/, '$1분').replace(/^(\d+(?:\.\d+)?)s$/, '$1초');
+// 조건마다 회차 수: 같으면 "3회", 다르면 "2~3회"
+const runsText = (lists) => {
+  const ns = lists.map((l) => l.length);
+  const lo = Math.min(...ns);
+  const hi = Math.max(...ns);
+  return lo === hi ? `${lo}회` : `${lo}~${hi}회`;
+};
 
 // ---------- SVG 도구 ----------
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -209,9 +225,14 @@ function capacityChart(runs) {
       hubCpu: median(l.map((r) => r.s.cpu['hub-perf-hub']?.avg)),
       pcCpu: median(l.map((r) => r.s.cpu.pc?.avg)),
       n: l.length,
+      variables: l[0].s.variables,
     };
   });
   if (!items.length) return null;
+  const a = items.find((it) => it.label.startsWith('A '));
+  const b = items.find((it) => it.label.startsWith('B '));
+  const ratio = a && b ? ` (A는 B의 ${Math.round((a.v / b.v) * 100)}%)` : '';
+  const pcBound = items.filter((it) => it.pcCpu >= 90).map((it) => `${it.label.split(' ')[0]}(PC 평균 ${Math.round(it.pcCpu)}%)`);
   const top = 80;
   const rowH = 56;
   const labelW = 230;
@@ -219,7 +240,8 @@ function capacityChart(runs) {
   const x1 = W - M.right - 160;
   const max = niceMax(Math.max(...items.map((i) => i.max)));
   const sx = (v) => x0 + (v / max) * (x1 - x0);
-  let body = header('1단계 처리 능력: 같은 재고 행에 몰리면 처리 능력이 약 1/3', `초당 처리한 주문 수, 예열 30초 뒤 2분 측정, ${items[0].n}회 중앙값 (가는 선: 최소~최대). 동시 사용자 200, 로컬 PC 한 대`);
+  const v0 = items[0].variables;
+  let body = header(`1단계 처리 능력${ratio}`, `초당 처리한 주문 수, 예열 ${durText(v0.WARMUP)} 뒤 ${durText(v0.DURATION)} 측정, ${runsText(items.map((it) => ({ length: it.n })))} 중앙값 (가는 선: 최소~최대). 동시 사용자 200, 로컬 PC 한 대`);
   for (const t of ticks(max, 5)) {
     body += `<line x1="${sx(t)}" y1="${top - 8}" x2="${sx(t)}" y2="${top + rowH * items.length}" stroke="${t === 0 ? C.axis : C.grid}"/>`;
     body += text(sx(t), top + rowH * items.length + 16, fmtNum(t), { size: 11, anchor: 'middle' });
@@ -236,12 +258,12 @@ function capacityChart(runs) {
     body += text(sx(it.max) + 8, cy + 20, `hub CPU ${Math.round(it.hubCpu)}% · PC ${Math.round(it.pcCpu)}%`, { size: 11 });
   });
   const y = top + rowH * items.length + 40;
-  body += text(M.left, y, 'hub CPU 100% = 코어 1개. A는 행 잠금 때문에 한 번에 한 트랜잭션만 진행해 코어 1개 분량에 머묾.', { size: 11 });
-  body += text(M.left, y + 16, 'B는 PC CPU가 포화돼(평균 94%) 실제 hub 한계는 더 높을 수 있음 → A와 B의 차이는 최소치.', { size: 11 });
-  return svgDoc(y + 32, body, '1단계 처리 능력');
+  body += text(M.left, y, 'hub CPU 100% = 코어 1개 분량. 해석은 README 참고.', { size: 11 });
+  if (pcBound.length) body += text(M.left, y + 16, `PC CPU 평균 90% 이상: ${pcBound.join(', ')} → PC가 한계라 hub 한계보다 낮게 나왔을 수 있음.`, { size: 11 });
+  return svgDoc(y + (pcBound.length ? 32 : 16), body, '1단계 처리 능력');
 }
 
-function sTimeline(rep, xMaxFixed, yFixed) {
+function sTimeline(rep, runCount, xMaxFixed, yFixed) {
   const rows = loadSeries(rep.dir);
   const s = rep.s;
   const v = s.variables;
@@ -256,7 +278,7 @@ function sTimeline(rep, xMaxFixed, yFixed) {
   let y = 96;
   let body = header(
     `품귀 몰림 S: 정점 = 처리 능력 × ${rep.cond.match(/x(\d+)/)[1]}, 동시 상한 ${v.MAX_VUS}`,
-    `정점 초당 ${v.PEAK_RATE}건 · 품귀 재고 ${s.seed.hotStock}개 · 다른 상품 배경 초당 ${v.BG_RATE}건 · ${rep.dir} (3회 중 다른 상품 p95 중앙값 회차)`,
+    `정점 초당 ${v.PEAK_RATE}건 · 품귀 재고 ${s.seed.hotStock}개 · 다른 상품 배경 초당 ${v.BG_RATE}건 · ${rep.dir} (${runCount}회 중 다른 상품 p95 중앙값 회차)`,
   );
   body += legend(M.left, 72, keys.map((k) => ({ label: k.label, color: k.color })));
   const marks = (p, labels) =>
@@ -294,7 +316,9 @@ function sOtherP95(runs, yMaxFixed) {
   const x1 = W - M.right;
   const max = niceMax(yMaxFixed);
   const sy = (v) => top + h - (v / max) * h;
-  let body = header('품귀 몰림이 다른 상품까지 느리게 함', '품귀 상품과 무관한 상품 주문의 응답 시간 p95 (ms), 조건마다 3회 중앙값 (가는 선: 최소~최대). 배경 부하 초당 140건, 로컬 PC 한 대');
+  const lists = [...g.values()];
+  const bgRates = [...new Set(lists.flat().map((r) => r.s.variables.BG_RATE))].join('·');
+  let body = header('품귀 몰림 중 다른 상품 응답 시간', `품귀 상품과 무관한 상품 주문의 응답 시간 p95 (ms), 조건마다 ${runsText(lists)} 중앙값 (가는 선: 최소~최대). 배경 부하 초당 ${bgRates}건, 로컬 PC 한 대`);
   body += legend(M.left, 72, caps.map((c, i) => ({ label: `동시 상한 ${c} (order ${c / 200}대)`, color: colors[i] })));
   for (const t of ticks(max, 4)) {
     body += `<line x1="${x0}" y1="${sy(t)}" x2="${x1}" y2="${sy(t)}" stroke="${t === 0 ? C.axis : C.grid}"/>`;
@@ -319,7 +343,10 @@ function sOtherP95(runs, yMaxFixed) {
     });
   });
   const y = top + h + 48;
-  body += text(M.left, y, '시간 초과는 0건. 대신 hub의 스레드·커넥션을 품귀 상품 요청이 차지해, 다른 상품 요청도 같은 줄에 섬 (최대 응답 약 1.4초).', { size: 11 });
+  const all = lists.flat();
+  const otherTimeouts = all.reduce((acc, r) => acc + (r.s.byProduct.other.requests.timeouts || 0), 0);
+  const otherMax = Math.max(...all.map((r) => r.s.byProduct.other.requests.all.max || 0));
+  body += text(M.left, y, `전체 ${all.length}회 합계: 다른 상품 요청 시간 초과 ${otherTimeouts}건, 다른 상품 최대 응답 ${fmtNum(otherMax)}ms. 해석은 README 참고.`, { size: 11 });
   return svgDoc(y + 20, body, '품귀 몰림 중 다른 상품 응답 p95');
 }
 
@@ -335,7 +362,7 @@ function dTimeline(runs, cap, yFixed) {
   const first = g.get(`p3-D-stall${stalls[0]}-cap${cap}`)[0].s;
   let body = header(
     `일시 지연 D: 품귀 상품 재고 행이 N초 막힐 때 (동시 상한 ${cap})`,
-    `초마다 hub에 보낸 요청(시작 시각 기준)과 시간 초과(끝난 시각 기준). 초당 ${first.variables.RATE}건 고정 도착(처리 능력의 50%), 조건마다 3회 중 줄 해소 시간이 중앙값인 회차`,
+    `초마다 hub에 보낸 요청(시작 시각 기준)과 시간 초과(끝난 시각 기준). 초당 ${first.variables.RATE}건 고정 도착, 조건마다 ${runsText([...g.values()])} 중 줄 해소 시간이 중앙값인 회차`,
   );
   body += legend(M.left, 72, [...keys.map((k) => ({ label: k.label, color: k.color })), { label: '시간 초과 (5초)', color: C.critical, line: true }]);
   let y = 96;
@@ -351,13 +378,13 @@ function dTimeline(runs, cap, yFixed) {
     body += p.g + stackedColumns(p, rows, xMax, keys) + lineSeries(p, rows, xMax, (r) => r.timeouts, C.critical);
     body += text(p.sx(d.lockSecond) + 4, p.top + 12, `잠금 ${st}초`, { size: 11, fill: C.ink });
     const res = rep.s.orders.results;
-    body += text(p.x1, p.top - 10, `시간 초과 → 복원 ${res.timeout_restored || 0}건 · 재시도로 성공 ${res.success_retry || 0}건 · 줄 해소 ${d.queueDrainSeconds}초 · 못 보낸 주문 ${rep.s.dropped.steady || 0}건`, { size: 11, fill: C.ink, anchor: 'end' });
+    body += text(p.x1, p.top - 10, `시간 초과 → 복원 ${res.timeout_restored || 0}건 · 재시도로 성공 ${res.success_retry || 0}건 · 줄 해소 ${Number.isFinite(d.queueDrainSeconds) ? `${d.queueDrainSeconds}초` : '관측 구간 안에 안 됨'} · 못 보낸 주문 ${rep.s.dropped.steady || 0}건`, { size: 11, fill: C.ink, anchor: 'end' });
     last = p;
     y = p.top + p.height + 30;
   }
   body += xAxis(last, xMax, 'k6 시작 후 초');
   y += 30;
-  body += text(M.left, y, '잠금 동안 진행 중이던 주문(동시 상한만큼)이 모두 기다림. 20초는 order 재시도 전체(약 15.5초)를 넘겨 전부 복원으로 끝나고, hub는 포기된 차감을 뒤늦게 처리한 뒤 되돌림.', { size: 11 });
+  body += text(M.left, y, '음영 = 별도 세션이 재고 행을 잠근 구간. 해석은 README 참고.', { size: 11 });
   return svgDoc(y + 20, body, `일시 지연 D 상한 ${cap}`);
 }
 
@@ -392,7 +419,7 @@ save('capacity.svg', capacityChart(runs));
 const gS = groupBy(runs.filter((r) => r.cond.startsWith('p2-')));
 for (const [cond, list] of gS) {
   const rep = representative(list, (s) => s.byProduct.other.requests.all.p95);
-  save(`s-timeline-${cond.replace('p2-S-', '')}.svg`, sTimeline(rep, yS.xMax, yS));
+  save(`s-timeline-${cond.replace('p2-S-', '')}.svg`, sTimeline(rep, list.length, yS.xMax, yS));
 }
 save('s-other-p95.svg', sOtherP95(runs, otherP95Max));
 for (const cap of [...new Set(runs.filter((r) => r.cond.startsWith('p3-')).map((r) => Number(r.cond.match(/cap(\d+)/)[1])))]) {
