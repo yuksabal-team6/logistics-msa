@@ -41,6 +41,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 // 주문 재고 차감·복원 (내부 API #3, #4). Repository·TransactionTemplate은 가짜로 두고, 검증 순서와 예외 코드만 확인한다
 // 행 잠금·변경 감지 UPDATE·(order_id, change_type) 부분 유니크 인덱스의 실제 동작은 여기서 확인하지 않는다
 // 차감·복원은 잠금 조회한 재고 엔티티의 수량을 바꾸므로, 그 엔티티의 수량으로 결과를 확인한다
+// 차감 앞의 품절 확인(잠금 없는 수량 조회)은 따로 주지 않으면 빈 값이라 기존 테스트는 잠금 경로만 탄다
 @ExtendWith(MockitoExtension.class)
 class StockServiceTest {
 
@@ -171,6 +172,70 @@ class StockServiceTest {
 
             assertThat(locked.getQuantity()).isEqualTo(2);
             then(inventoryLogRepository).should(never()).saveAndFlush(any());
+        }
+
+        // ---- 품절 빠른 거절 (#305) ----
+
+        @Test
+        void 품절이고_이_주문의_로그가_없으면_재고_행을_잠그지_않고_409와_현재_수량() {
+            givenTransactionRuns();
+            givenCurrentQuantity(2);
+            given(inventoryLogRepository.existsByOrderId(ORDER_ID)).willReturn(false);
+
+            assertThatThrownBy(() -> stockService.decreaseStock(command(3)))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(INSUFFICIENT_STOCK);
+                        assertThat(e.getDetails()).extracting("reason").containsExactly("현재 재고는 2개입니다.");
+                    });
+
+            then(inventoryRepository).should(never()).findByHubIdAndProductIdForUpdate(any(), any());
+            then(inventoryLogRepository).should(never()).findByOrderId(any());
+            then(inventoryLogRepository).should(never()).saveAndFlush(any());
+        }
+
+        // 로그를 먼저 읽으면 두 조회 사이에 이 주문의 첫 차감이 커밋될 때 재시도에 409를 준다
+        @Test
+        void 품절_확인은_수량을_로그보다_먼저_조회한다() {
+            givenTransactionRuns();
+            givenCurrentQuantity(0);
+            given(inventoryLogRepository.existsByOrderId(ORDER_ID)).willReturn(false);
+
+            assertThatThrownBy(() -> stockService.decreaseStock(command(3))).isInstanceOf(BusinessException.class);
+
+            InOrder order = inOrder(inventoryRepository, inventoryLogRepository);
+            order.verify(inventoryRepository).findQuantityByHubIdAndProductId(SEOUL_ID, PRODUCT_ID);
+            order.verify(inventoryLogRepository).existsByOrderId(ORDER_ID);
+        }
+
+        // 재시도나 복원된 주문의 늦은 차감은 잠금 경로에서 로그로 판단한다
+        @Test
+        void 품절이어도_이_주문의_로그가_있으면_잠금_경로에서_로그로_판단한다() {
+            givenTransactionRuns();
+            givenCurrentQuantity(0);
+            given(inventoryLogRepository.existsByOrderId(ORDER_ID)).willReturn(true);
+            Inventory locked = seoul(0);
+            givenLocked(locked);
+            givenOrderLogs(log(locked, InventoryChangeType.DECREASE, 3));
+
+            StockDecreaseResult result = stockService.decreaseStock(command(3));
+
+            assertThat(result.remainingQuantity()).isZero();
+            then(inventoryLogRepository).should(never()).saveAndFlush(any());
+        }
+
+        // 수량이 충분해 보이면 로그를 확인하지 않고 잠금 경로로 간다 (정상 차감에 늘어나는 조회는 수량 1번)
+        @Test
+        void 수량이_충분하면_로그를_확인하지_않고_잠근_뒤_차감한다() {
+            givenTransactionRuns();
+            givenCurrentQuantity(100);
+            Inventory locked = seoul(100);
+            givenLocked(locked);
+            givenOrderLogs();
+
+            stockService.decreaseStock(command(3));
+
+            assertThat(locked.getQuantity()).isEqualTo(97);
+            then(inventoryLogRepository).should(never()).existsByOrderId(any());
         }
 
         // 같은 주문의 동시 차감: 늦은 쪽은 DECREASE 로그 유니크 위반으로 롤백되고 먼저 커밋된 결과로 응답한다
@@ -305,6 +370,11 @@ class StockServiceTest {
     private void givenTransactionRuns() {
         given(transactionTemplate.execute(any())).willAnswer(invocation ->
                 invocation.<TransactionCallback<?>>getArgument(0).doInTransaction(null));
+    }
+
+    // 잠금 없이 읽는 현재 수량 (품절 빠른 거절). 주지 않으면 빈 값이라 잠금 경로로 넘어간다
+    private void givenCurrentQuantity(int quantity) {
+        given(inventoryRepository.findQuantityByHubIdAndProductId(SEOUL_ID, PRODUCT_ID)).willReturn(Optional.of(quantity));
     }
 
     private void givenLocked(Inventory inventory) {
