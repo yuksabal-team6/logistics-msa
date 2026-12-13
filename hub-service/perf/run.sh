@@ -28,7 +28,8 @@
 #   verify.txt           정합성 검증 결과
 #   meta.json            측정 조건(시나리오·변수·커밋·PC 상태·Docker 자원·JVM 옵션)과 유효 여부
 # 회차가 무효면(아래 조건) meta.json의 valid가 false이고 INVALID 파일에 이유를 남긴다. 결과는 지우지 않는다.
-#   정합성 FAIL / 열린 트랜잭션이 120초 안에 0이 안 됨 / k6 실패 / 측정 중 전원 모드·충전기 바뀜 / 대기 모드 진입(또는 확인 불가)
+#   정합성 FAIL / 열린 트랜잭션이 120초 안에 0이 안 됨 / k6 실패 / 주문 결과에 client_error(409 외 4xx, 예: 시드에 없는 상품 404)가 있음
+#   / 측정 중 전원 모드·충전기 바뀜 / 대기 모드 진입(또는 확인 불가)
 #
 # 백그라운드 수집기는 hub의 열린 트랜잭션이 0이 되고 OBSERVE_AFTER초(기본 5) 뒤에 멈춘다. 멈추지 못해도 정해진 시간이 지나면 스스로 끝난다
 # (Windows Git Bash에서는 백그라운드 docker exec를 kill로 멈출 수 없어, 잠금 표본은 DB 쪽에서 세션을 끝내고 docker stats는 표시 파일로 멈춘다)
@@ -205,6 +206,10 @@ reasons=()
 [ "$verify_overall" = PASS ] || reasons+=("정합성 검증 ${verify_overall:-결과 없음}")
 [ "$open_tx_wait" -ge 0 ] || reasons+=("열린 트랜잭션이 120초 안에 0이 되지 않음")
 [ "$k6_exit" = 0 ] || reasons+=("k6 종료 코드 ${k6_exit}")
+# 409(재고 부족)·시간 초과·복원은 측정 대상이라 두고, 그 밖의 4xx는 잘못된 시드·요청이라 무효로 본다
+# (k6에 thresholds가 없어 HTTP 오류만으로는 k6 종료 코드가 바뀌지 않는다)
+client_errors=$(grep -c "^orders,.*result=client_error" "$OUT/k6.csv" || true)
+[ "${client_errors:-0}" = 0 ] || reasons+=("주문 결과 client_error ${client_errors}건")
 power_part() { echo "$1" | grep -o '"powerMode": "[^"]*", "charger": "[^"]*"' || true; }
 [ "$(power_part "$pc_before")" = "$(power_part "$pc_after")" ] || reasons+=("측정 중 전원 모드·충전기 변경")
 case "$standby" in
