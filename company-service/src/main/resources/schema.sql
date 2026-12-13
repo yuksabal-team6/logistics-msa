@@ -17,3 +17,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_companies_owner_id
 -- defer-datasource-initialization이라 Hibernate가 컬럼을 추가한 뒤 실행된다. 재시작해도 결과가 같다.
 UPDATE company_service.p_companies SET version = 0 WHERE version IS NULL;
 UPDATE company_service.p_products SET version = 0 WHERE version IS NULL;
+
+-- 업체별 상품 조회(업체 비활성화·삭제의 벌크 UPDATE, 목록)의 조건과 같은 부분 인덱스. 삭제된 상품은 담지 않는다
+-- PostgreSQL은 외래 키에 인덱스를 자동으로 만들지 않아, 없으면 상품 표 전체를 훑는다
+CREATE INDEX IF NOT EXISTS idx_products_company_id
+    ON company_service.p_products (company_id)
+    WHERE deleted_at IS NULL;

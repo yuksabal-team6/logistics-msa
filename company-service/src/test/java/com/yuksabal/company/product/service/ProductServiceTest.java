@@ -20,6 +20,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.TransactionStatus;
+import com.yuksabal.company.global.lock.LockTimeout;
+import org.springframework.data.domain.AuditorAware;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Optional;
@@ -63,6 +65,10 @@ class ProductServiceTest {
     private ActiveWorkGuard activeWorkGuard;
     @Mock
     private TransactionTemplate transactionTemplate;
+    @Mock
+    private LockTimeout lockTimeout;
+    @Mock
+    private AuditorAware<UUID> auditorAware;
 
     @InjectMocks
     private ProductService productService;

@@ -17,7 +17,10 @@ public enum CompanyErrorCode implements ErrorCode {
     HAS_ACTIVE_WORK(HttpStatus.CONFLICT, "재고나 진행 중인 주문이 남아 있어 처리할 수 없습니다."),
 
     // 업체·상품을 읽은 뒤 다른 요청(업체 비활성화 등)이 먼저 바꿔 커밋함 (@Version 충돌)
-    CONCURRENT_UPDATE(HttpStatus.CONFLICT, "다른 요청이 먼저 변경했습니다. 다시 조회 후 시도해 주세요.");
+    CONCURRENT_UPDATE(HttpStatus.CONFLICT, "다른 요청이 먼저 변경했습니다. 다시 조회 후 시도해 주세요."),
+
+    // 업체 행 잠금을 3초 안에 얻지 못함 (다른 요청이 같은 업체를 비활성화하는 중 등). 자원 상태 경합이라 다른 경합 응답(유니크 위반·@Version 충돌)과 같은 409
+    COMPANY_BUSY(HttpStatus.CONFLICT, "다른 작업이 이 업체를 처리 중입니다. 잠시 후 다시 시도하세요.");
 
     private final HttpStatus status;
     private final String message;
