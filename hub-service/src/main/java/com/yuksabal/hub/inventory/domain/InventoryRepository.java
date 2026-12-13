@@ -37,6 +37,12 @@ public interface InventoryRepository extends
     Optional<Inventory> findByHubIdAndProductIdForUpdate(@Param("hubId") UUID hubId,
                                                          @Param("productId") UUID productId);
 
+    // 주문 차감의 품절 확인용 현재 수량 (잠금 없음, #305). 엔티티가 아니라 수량만 읽는다
+    // 같은 트랜잭션에서 엔티티를 잠금 없이 먼저 불러오면, 뒤의 잠금 조회가 영속성 컨텍스트에 있던 그 엔티티(잠그기 전 수량)를
+    // 그대로 돌려줘 이전 수량으로 차감하게 된다
+    @Query("SELECT i.quantity.value FROM Inventory i WHERE i.hubId = :hubId AND i.productId = :productId")
+    Optional<Integer> findQuantityByHubIdAndProductId(@Param("hubId") UUID hubId, @Param("productId") UUID productId);
+
     // 현재 수량이 expectedQuantity일 때만 바꾼다 (CAS). 수정한 행 수를 반환하고, 0이면 재고가 없거나 수량이 바뀐 것
     // 벌크 UPDATE는 JPA Auditing을 거치지 않아 updatedAt·updatedBy를 직접 넣고, 삭제된 재고 제외 조건도 명시한다
     @Modifying
