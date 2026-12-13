@@ -15,6 +15,7 @@ import com.yuksabal.company.company.repository.CompanyRepository;
 import com.yuksabal.company.global.activework.ActiveWorkGuard;
 import com.yuksabal.company.global.activework.ActiveWorkTarget;
 import com.yuksabal.company.global.auth.CompanyAccessPolicy;
+import com.yuksabal.company.global.lock.LockTimeout;
 import com.yuksabal.company.global.client.HubClient;
 import com.yuksabal.company.global.client.UserClient;
 import com.yuksabal.company.global.client.dto.response.UserResponse;
@@ -57,6 +58,7 @@ public class CompanyService {
     private final HubClient hubClient;
     private final ActiveWorkGuard activeWorkGuard;
     private final TransactionTemplate transactionTemplate;
+    private final LockTimeout lockTimeout;
 
     @Transactional
     public CompanyResponse createCompany(CompanyCreateRequest request, UUID userId, UserRole role) {
@@ -173,10 +175,12 @@ public class CompanyService {
             return CompanyResponse.from(company);
         }
 
+        // 업체 상태를 먼저 바꾼다. 상품 벌크 UPDATE가 영속성 컨텍스트를 비우므로(clearAutomatically), 뒤에 바꾸면 반영되지 않는다
+        // → 벌크 직전 flushAutomatically가 이 변경을 먼저 DB에 반영한다
+        company.changeActive(request.active());
         if (!request.active()) {
             productService.deactivateAllByCompany(companyId);
         }
-        company.changeActive(request.active());
 
         // 변경 감지는 커밋 때 UPDATE하므로, 응답의 updatedAt을 채우려고 먼저 반영한다
         companyRepository.flush();
@@ -201,8 +205,9 @@ public class CompanyService {
     private void deleteInactiveCompany(UUID companyId, UUID userId) {
         Company company = findCompany(companyId);
         validateInactive(company);
-        productService.deleteAllByCompany(companyId, userId);
+        // 업체를 먼저 삭제 표시한다. 상품 벌크 Soft Delete가 영속성 컨텍스트를 비우므로 뒤에 하면 반영되지 않는다
         company.delete(userId);
+        productService.deleteAllByCompany(companyId, userId);
     }
 
     // 삭제된 업체는 @SQLRestriction으로 조회되지 않아 없는 업체와 같이 404. 조회·수정·삭제 공용
@@ -217,6 +222,7 @@ public class CompanyService {
 
     // 업체 상태 변경 전용. 업체 행을 잠그고 조회한다 (404는 findCompany와 같음)
     private Company findCompanyForUpdate(UUID companyId) {
+        lockTimeout.applyToCurrentTransaction();
         return companyRepository.findByIdForUpdate(companyId)
                 .orElseThrow(CompanyService::companyNotFound);
     }

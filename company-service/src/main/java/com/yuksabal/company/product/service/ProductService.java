@@ -8,6 +8,7 @@ import com.yuksabal.company.company.repository.CompanyRepository;
 import com.yuksabal.company.global.auth.CompanyAccessPolicy;
 import com.yuksabal.company.global.activework.ActiveWorkGuard;
 import com.yuksabal.company.global.activework.ActiveWorkTarget;
+import com.yuksabal.company.global.lock.LockTimeout;
 import com.yuksabal.company.product.dto.request.ProductCreateRequest;
 import com.yuksabal.company.product.dto.request.ProductSearchRequest;
 import com.yuksabal.company.product.dto.request.ProductStatusRequest;
@@ -17,6 +18,7 @@ import com.yuksabal.company.product.dto.response.ProductResponse;
 import com.yuksabal.company.product.entity.Product;
 import com.yuksabal.company.product.repository.ProductRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.AuditorAware;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
@@ -25,6 +27,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.LocalDateTime;
 import java.util.Set;
 import java.util.UUID;
 
@@ -48,6 +51,8 @@ public class ProductService {
     private final CompanyRepository companyRepository;
     private final ActiveWorkGuard activeWorkGuard;
     private final TransactionTemplate transactionTemplate;
+    private final LockTimeout lockTimeout;
+    private final AuditorAware<UUID> auditorAware;
 
     // 업체 조회 → 소유권 확인 순서. 관리자(ownerId)는 업체를 조회해야 알 수 있다
     @Transactional
@@ -154,17 +159,20 @@ public class ProductService {
 
     // 업체 삭제 전용. 권한(MASTER)은 업체 삭제에서 이미 확인했으므로 여기서는 검사하지 않는다
     @Transactional
-    public void deleteAllByCompany(UUID companyId, UUID userId) {
-        productRepository.findAllByCompanyId(companyId)
-                .forEach(product -> product.delete(userId));
+    public int deleteAllByCompany(UUID companyId, UUID userId) {
+        return productRepository.softDeleteAllByCompanyId(companyId, LocalDateTime.now(), userId, currentAuditor());
     }
 
     // 업체 비활성화 전용. 소속 상품을 모두 비활성화한다 (권한은 업체 상태 변경에서 이미 확인)
     // 업체를 다시 활성화해도 상품은 되돌리지 않는다 (원래 비활성이던 상품과 구분할 수 없어서, 판매할 상품만 다시 활성화)
     @Transactional
-    public void deactivateAllByCompany(UUID companyId) {
-        productRepository.findAllByCompanyId(companyId)
-                .forEach(product -> product.changeActive(false));
+    public int deactivateAllByCompany(UUID companyId) {
+        return productRepository.deactivateAllByCompanyId(companyId, LocalDateTime.now(), currentAuditor());
+    }
+
+    // 벌크 UPDATE는 Auditing을 거치지 않으므로, 엔티티 방식이 updated_by에 넣던 값(요청 헤더의 회원 ID)을 같은 곳에서 가져온다
+    private UUID currentAuditor() {
+        return auditorAware.getCurrentAuditor().orElse(null);
     }
 
     // 삭제된 상품은 @SQLRestriction으로 조회되지 않아 없는 상품과 같이 404. 조회·수정·삭제 공용
@@ -181,6 +189,7 @@ public class ProductService {
     // CompanyService가 업체 삭제 때 ProductService를 쓰므로, 순환 의존을 피하려고 Repository로 직접 조회한다
     // 삭제된 업체는 @SQLRestriction으로 조회되지 않아 없는 업체와 같이 404
     private Company findCompanyForUpdate(UUID companyId) {
+        lockTimeout.applyToCurrentTransaction();
         return companyRepository.findByIdForUpdate(companyId)
                 .orElseThrow(ProductService::companyNotFound);
     }
