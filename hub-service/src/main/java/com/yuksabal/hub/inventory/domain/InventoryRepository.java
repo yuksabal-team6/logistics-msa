@@ -1,11 +1,13 @@
 package com.yuksabal.hub.inventory.domain;
 
 import jakarta.persistence.LockModeType;
+import jakarta.persistence.QueryHint;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
@@ -36,6 +38,15 @@ public interface InventoryRepository extends
     @Query("SELECT i FROM Inventory i WHERE i.hubId = :hubId AND i.productId = :productId")
     Optional<Inventory> findByHubIdAndProductIdForUpdate(@Param("hubId") UUID hubId,
                                                          @Param("productId") UUID productId);
+
+    // 주문 차감이 먼저 기다리지 않고 잡아 보는 잠금 (#305). SELECT ... FOR NO KEY UPDATE SKIP LOCKED
+    // 다른 트랜잭션이 이 행을 잠그고 있으면 기다리지 않고 빈 값. 재고 행이 없을 때도 빈 값이다
+    // lock.timeout -2 = Hibernate LockOptions.SKIP_LOCKED
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "-2"))
+    @Query("SELECT i FROM Inventory i WHERE i.hubId = :hubId AND i.productId = :productId")
+    Optional<Inventory> findByHubIdAndProductIdForUpdateSkipLocked(@Param("hubId") UUID hubId,
+                                                                   @Param("productId") UUID productId);
 
     // 주문 차감의 품절 확인용 현재 수량 (잠금 없음, #305). 엔티티가 아니라 수량만 읽는다
     // 같은 트랜잭션에서 엔티티를 잠금 없이 먼저 불러오면, 뒤의 잠금 조회가 영속성 컨텍스트에 있던 그 엔티티(잠그기 전 수량)를
