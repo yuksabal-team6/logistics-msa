@@ -27,6 +27,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
 
 const TZ = '+09:00';
@@ -544,7 +545,8 @@ function writeReport(name, summaries) {
 
 // ---------- 실행 ----------
 const args = process.argv.slice(2);
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', 'results');
+// fileURLToPath: 경로에 공백이 있어도 %20 같은 인코딩 없이 실제 경로로 바꾼다
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'results');
 if (args[0] === '--run') {
   const s = await summarizeRun(path.resolve(args[1]));
   console.log(JSON.stringify(s, null, 2));
