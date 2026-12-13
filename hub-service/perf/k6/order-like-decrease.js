@@ -5,8 +5,10 @@
 //   - 응답 대기 5초: order-service/src/main/resources/application.yml (openfeign default read-timeout 5000)
 //       k6 timeout은 연결+응답 전체에 걸린다. order는 연결 대기 3초가 따로 있지만, 로컬 측정에서 연결은 즉시 되거나
 //       즉시 거절되므로 차이가 없다고 보고 하나로 둔다
-//   - 재시도 2번(총 3번), 대기 200ms → 300ms: common CommonFeignAutoConfiguration 기본값(max-retries 2, interval 200)
-//       + FeignRetryer(Retryer.Default: interval부터 1.5배씩). order는 retry-on-read-timeout을 덮어쓰지 않아 응답 지연도 재시도
+//   - 재시도 2번(총 3번), 대기 300ms → 450ms: common CommonFeignAutoConfiguration 기본값(max-retries 2, interval 200, max-interval 1000)
+//       + FeignRetryer(Retryer.Default). feign-core 13.5의 Retryer.Default는 시도 횟수를 먼저 올린 뒤 대기를 계산해
+//       대기 = interval × 1.5^(시도 횟수 - 1) = 200 × 1.5 = 300ms, 200 × 1.5² = 450ms. order는 retry-on-read-timeout을 덮어쓰지 않아 응답 지연도 재시도
+//       (기준선 base 측정은 200ms → 300ms로 했다. 지연 조건 3·10·20초가 재시도 경계(약 15.5~15.75초)와 멀어 결과는 같다)
 //   - 재시도 대상: 5xx·응답 지연·연결 실패 / 4xx는 재시도 없음: common FeignRetryer 주석
 //   - 차감 결과별 처리: order-service OrderCreateService 4단계
 //       200 → 주문 성공 / 4xx → 주문 실패, 복원 안 함 / 재시도 후에도 5xx·응답 지연 → 주문 실패 + 같은 orderId로 복원
@@ -56,7 +58,7 @@ const USER_ID = '10000000-0000-4000-8000-000000000001';
 
 const REQUEST_TIMEOUT = '5s';
 const MAX_ATTEMPTS = 3;
-const RETRY_WAITS_SECONDS = [0.2, 0.3];
+const RETRY_WAITS_SECONDS = [0.3, 0.45];
 
 // k6 시나리오 이름별 orderId 앞자리. 회차마다 seed.sql이 로그를 비우므로 회차 안에서만 겹치지 않으면 된다
 const ORDER_ID_PREFIX = {
@@ -208,7 +210,7 @@ function placeOrder(productId, product) {
   orderDuration.add(Date.now() - startedAt, tags);
 }
 
-// Feign + FeignRetryer 흉내: 4xx는 바로 끝, 5xx·응답 지연·연결 실패는 200ms → 300ms 쉬고 다시 (총 3번)
+// Feign + FeignRetryer 흉내: 4xx는 바로 끝, 5xx·응답 지연·연결 실패는 300ms → 450ms 쉬고 다시 (총 3번)
 function callWithRetry(path, body, product, firstKind, retryKind) {
   let res;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
