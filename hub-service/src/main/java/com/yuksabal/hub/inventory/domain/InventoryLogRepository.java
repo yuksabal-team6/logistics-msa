@@ -20,6 +20,10 @@ public interface InventoryLogRepository extends
     @EntityGraph(attributePaths = "inventory")
     List<InventoryLog> findByOrderId(UUID orderId);
 
+    // 주문 차감의 품절 확인용 (#305). 차감·복원 로그가 하나라도 있으면 그 주문은 잠금 경로에서 로그로 판단한다
+    // findByOrderId는 재고 엔티티를 함께 불러오므로, 잠금 조회 전에는 엔티티를 불러오지 않는 exists를 쓴다
+    boolean existsByOrderId(UUID orderId);
+
     // 동시 중복 요청의 유니크 위반 후, 트랜잭션 밖에서 먼저 처리된 결과로 응답을 만들 때 쓴다
     // (order_id, change_type) 부분 유니크 인덱스라 0~1건. 트랜잭션 밖이라 재고를 함께 조회한다
     @EntityGraph(attributePaths = "inventory")
