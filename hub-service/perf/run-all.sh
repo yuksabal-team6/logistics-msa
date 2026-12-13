@@ -47,13 +47,6 @@ WARMUP=${WARMUP:-30s}
 DURATION=${DURATION:-2m}
 SKIP_WARMUP_RUNS=${SKIP_WARMUP_RUNS:-0}
 
-to_seconds() {
-    case "$1" in
-        *m) echo $(( ${1%m} * 60 )) ;;
-        *s) echo "${1%s}" ;;
-        *) echo "$1" ;;
-    esac
-}
 round() { awk -v v="$1" 'BEGIN { printf "%d", v + 0.5 }'; }
 times() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%d", a * b + 0.5 }'; }
 
@@ -110,7 +103,6 @@ if [[ ",$PHASES," == *",1,"* ]]; then
 fi
 
 # ---------- 처리 능력 ----------
-measure_seconds=$(to_seconds "$DURATION")
 capacity_of() {
     local s=$1 dirs
     dirs=$(ls -d results/"$NAME"-p1-"$s"-r* 2>/dev/null || true)
@@ -119,11 +111,11 @@ capacity_of() {
         exit 1
     fi
     # shellcheck disable=SC2086
-    bash scripts/capacity.sh "$measure_seconds" $dirs
+    bash scripts/capacity.sh $dirs
 }
 if [[ ",$PHASES," == *",2,"* || ",$PHASES," == *",3,"* || ",$PHASES," == *",1,"* ]]; then
     {
-        echo "# 처리 능력 (초당 주문 수, 측정 구간 ${measure_seconds}초, 유효 회차 중앙값)"
+        echo "# 처리 능력 (초당 주문 수, 회차별 측정 구간 기준, 유효 회차 중앙값)"
         for s in A B C; do
             if out=$(capacity_of "$s" 2>/dev/null); then
                 echo "CAP_$s=$(echo "$out" | head -1)"
