@@ -5,9 +5,10 @@
 -- 확인 항목
 --   negative_stock      음수 재고 행 수                                     → 0이어야 함
 --   stock_mismatch      초기 − 차감 합 + 복원 합 ≠ 최종 재고인 행 수         → 0이어야 함
+--                       (시드한 재고 행이 없어졌거나 삭제 표시된 것도 불일치로 센다)
 --   duplicate_logs      같은 주문·같은 변경 종류 로그가 2건 이상인 수        → 0이어야 함 (유니크 인덱스가 막지만 확인)
 --   restore_mismatch    복원 수량이 그 주문의 차감 수량과 다른 주문 수      → 0이어야 함 (차감 없는 복원은 0이어야 함)
---   hot_sold_mismatch   집중 상품: 차감만 남은 주문 수 + 최종 재고 ≠ 초기 재고 → 0이어야 함 (주문 수량 1 기준)
+--   hot_sold_mismatch   집중 상품: 차감만 남은 주문 수 + 최종 재고 ≠ 초기 재고 → 0이어야 함 (주문 수량 1 기준, 행이 없어져도 불일치)
 -- 참고 항목 (판정 없음)
 --   orders_decreased_only        차감만 남은 주문 (재고를 가져간 주문)
 --   orders_decreased_restored    차감 후 복원된 주문 (시간 초과 등으로 실패 처리된 주문)
@@ -36,9 +37,10 @@ orders AS (
     GROUP BY order_id
 ),
 hot AS (
-    SELECT s.quantity AS initial, i.quantity AS current, i.inventory_id
+    -- 행이 없어지거나 삭제 표시되면 current가 NULL
+    SELECT s.quantity AS initial, i.quantity AS current, s.inventory_id
     FROM perf.initial_stock s
-    JOIN hub_service.p_inventories i ON i.inventory_id = s.inventory_id
+    LEFT JOIN hub_service.p_inventories i ON i.inventory_id = s.inventory_id AND i.deleted_at IS NULL
     WHERE s.product_id = :'hot_product_id'
 ),
 checks AS (
@@ -48,9 +50,10 @@ checks AS (
     SELECT 'stock_mismatch',
            (SELECT count(*)
             FROM perf.initial_stock s
-            JOIN hub_service.p_inventories i ON i.inventory_id = s.inventory_id
+            LEFT JOIN hub_service.p_inventories i ON i.inventory_id = s.inventory_id AND i.deleted_at IS NULL
             LEFT JOIN moves m ON m.inventory_id = s.inventory_id
-            WHERE s.quantity
+            WHERE i.inventory_id IS NULL
+               OR s.quantity
                   - coalesce(m.decreased, 0) + coalesce(m.restored, 0)
                   + coalesce(m.increased_other, 0) - coalesce(m.decreased_other, 0)
                   <> i.quantity), true
@@ -67,7 +70,8 @@ checks AS (
     UNION ALL
     SELECT 'hot_sold_mismatch',
            (SELECT count(*) FROM hot
-            WHERE (SELECT count(*) FROM orders o
+            WHERE hot.current IS NULL
+               OR (SELECT count(*) FROM orders o
                    WHERE o.inventory_id = hot.inventory_id::text
                      AND o.decreased IS NOT NULL AND o.restored IS NULL)
                   + hot.current <> hot.initial), true
