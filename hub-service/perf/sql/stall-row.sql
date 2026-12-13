@@ -3,7 +3,7 @@
 -- hub 전체를 멈추는 것보다 원인이 분명하고, 지연 길이를 정확히 조절할 수 있다.
 --   stall_seconds  잠금을 쥐는 시간(초). 필수
 --     3: order 타임아웃 5초 미만 (대조군)
---     10: 타임아웃 5초 초과, 재시도 전체 시간(약 15.5초 = 5초 × 3 + 대기 0.5초) 안에 풀림 → 재시도로 성공
+--     10: 타임아웃 5초 초과, 재시도 전체 시간(약 15.75초 = 5초 × 3 + 대기 0.3초 + 0.45초) 안에 풀림 → 재시도로 성공
 --     20: 재시도 전체 시간 초과 → order는 복원, hub는 포기된 차감을 뒤늦게 처리
 --
 -- 출력 (CSV): locked,<잠금을 잡은 시각> / released,<커밋한 뒤 시각>
@@ -24,10 +24,13 @@ SET application_name = 'perf-stall';
 \pset footer off
 
 BEGIN;
-SELECT 'locked,' || to_char(clock_timestamp(), 'YYYY-MM-DD"T"HH24:MI:SS.MS')
+-- 같은 SELECT의 clock_timestamp()는 행 잠금보다 먼저 계산된다 (잠금을 기다리면 그만큼 이른 시각이 찍힘).
+-- 그래서 잠금을 먼저 잡고, 잡은 뒤 별도 SELECT로 시각을 찍는다
+SELECT 1
 FROM hub_service.p_inventories
 WHERE hub_id = :'hub_id' AND product_id = :'hot_product_id' AND deleted_at IS NULL
-FOR UPDATE;
+FOR UPDATE \g /dev/null
+SELECT 'locked,' || to_char(clock_timestamp(), 'YYYY-MM-DD"T"HH24:MI:SS.MS');
 SELECT pg_sleep(:stall_seconds) \g /dev/null
 COMMIT;
 SELECT 'released,' || to_char(clock_timestamp(), 'YYYY-MM-DD"T"HH24:MI:SS.MS');
