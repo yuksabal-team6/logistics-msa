@@ -35,9 +35,12 @@ spring:
     openfeign:
       client:
         config:
+          # 상대 서비스가 죽었을 때 게이트웨이 응답 상한(5초)보다 먼저 company가 502를 내도록 줄였다 (후보 B, 2026-12-06 로컬 docker 측정)
+          # - connect 1초: 같은 docker 네트워크의 정상 연결은 3.5ms 이하. 연결 실패 재시도 2번을 합해도 약 3.8초 (예전 3초 × 3번 + 대기 = 약 9.8초)
+          # - read 3초: 내부 확인 API 정상 응답은 6~173ms. 응답 지연은 재시도하지 않아 최악 3초
           default:
-            connect-timeout: 3000
-            read-timeout: 5000
+            connect-timeout: 1000
+            read-timeout: 3000
             logger-level: basic
 
 eureka:

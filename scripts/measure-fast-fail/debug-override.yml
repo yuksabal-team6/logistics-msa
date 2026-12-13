@@ -1,0 +1,9 @@
+# 측정용 임시 덮어쓰기: company의 Feign·LoadBalancer 로그를 DEBUG로 올린다. 운영 설정은 바꾸지 않는다
+# docker compose -f docker-compose.yml -f docker-compose.it.yml -f scripts/measure-fast-fail/debug-override.yml up -d company-service
+# 측정 뒤 이 파일 없이 다시 up 해서 되돌린다
+services:
+  company-service:
+    environment:
+      LOGGING_LEVEL_COM_YUKSABAL_COMPANY_GLOBAL_CLIENT: DEBUG
+      LOGGING_LEVEL_ORG_SPRINGFRAMEWORK_CLOUD_LOADBALANCER: DEBUG
+      LOGGING_LEVEL_COM_NETFLIX_DISCOVERY_DISCOVERYCLIENT: DEBUG

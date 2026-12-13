@@ -7,6 +7,9 @@ dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
 	implementation 'org.springframework.cloud:spring-cloud-starter-netflix-eureka-client'
 	implementation 'org.springframework.cloud:spring-cloud-starter-openfeign'
+	// 삭제 전 확인(ActiveWorkGuard)의 서킷 브레이커. Spring Cloud OpenFeign 연동은 fallback이 없으면 예외를 NoFallbackAvailableException으로 감싸
+	// 404를 FeignClientException으로 잡는 코드(CompanyService)가 깨지므로, 확인 한곳에만 resilience4j를 직접 쓴다
+	implementation 'io.github.resilience4j:resilience4j-circuitbreaker'
 	implementation 'org.springframework.boot:spring-boot-starter-validation'
 	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:2.6.0'
 	runtimeOnly 'org.postgresql:postgresql'
