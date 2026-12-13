@@ -36,6 +36,7 @@ import static com.yuksabal.common.exception.CommonErrorCode.FORBIDDEN;
 import static com.yuksabal.common.exception.CommonErrorCode.RESOURCE_NOT_FOUND;
 import static com.yuksabal.common.exception.CommonErrorCode.VALIDATION_ERROR;
 import static com.yuksabal.company.global.exception.CompanyErrorCode.COMPANY_ACCESS_DENIED;
+import static com.yuksabal.company.global.exception.CompanyErrorCode.COMPANY_BUSY;
 import static com.yuksabal.company.global.exception.CompanyErrorCode.CONCURRENT_UPDATE;
 import static com.yuksabal.company.global.exception.CompanyErrorCode.HAS_ACTIVE_WORK;
 
@@ -50,7 +51,7 @@ public class ProductController {
 
     // 생성: 201 + ApiResponse.success(data, message). MASTER 또는 해당 업체 관리자
     @Operation(summary = "상품 생성", description = "비활성 업체에는 등록할 수 없다 (422)")
-    @ApiErrorCodes(common = {VALIDATION_ERROR, FORBIDDEN, RESOURCE_NOT_FOUND, BUSINESS_RULE_VIOLATION}, value = {COMPANY_ACCESS_DENIED})
+    @ApiErrorCodes(common = {VALIDATION_ERROR, FORBIDDEN, RESOURCE_NOT_FOUND, BUSINESS_RULE_VIOLATION}, value = {COMPANY_ACCESS_DENIED, COMPANY_BUSY})
     @PostMapping("/companies/{companyId}/products")
     public ResponseEntity<ApiResponse<ProductResponse>> createProduct(
             @PathVariable UUID companyId,
@@ -106,7 +107,7 @@ public class ProductController {
     @Operation(summary = "상품 활성화·비활성화",
             description = "비활성 상품의 새 주문·입고는 order·hub가 내부 API의 active를 확인해 막고, 진행 중인 주문·배송은 그대로 진행된다. "
                     + "비활성 업체의 상품은 활성화할 수 없다(422). 같은 상태면 변경 없이 200")
-    @ApiErrorCodes(common = {VALIDATION_ERROR, FORBIDDEN, RESOURCE_NOT_FOUND, BUSINESS_RULE_VIOLATION}, value = {COMPANY_ACCESS_DENIED})
+    @ApiErrorCodes(common = {VALIDATION_ERROR, FORBIDDEN, RESOURCE_NOT_FOUND, BUSINESS_RULE_VIOLATION}, value = {COMPANY_ACCESS_DENIED, COMPANY_BUSY})
     @PatchMapping("/products/{productId}/status")
     public ResponseEntity<ApiResponse<ProductResponse>> changeProductStatus(
             @PathVariable UUID productId,

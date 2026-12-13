@@ -31,3 +31,7 @@ CREATE INDEX IF NOT EXISTS idx_products_company_created
 CREATE INDEX IF NOT EXISTS idx_products_created
     ON company_service.p_products (created_at DESC, product_id)
     WHERE deleted_at IS NULL;
+
+-- 업체 비활성화·삭제의 상품 벌크 UPDATE(#307)도 위 idx_products_company_created의 첫 열(company_id)로 찾는다
+-- #307에서 잠시 두었던 단일 열 인덱스는 이 인덱스가 대신하므로, 먼저 만들어진 DB가 있으면 지운다 (재시작해도 결과가 같다)
+DROP INDEX IF EXISTS company_service.idx_products_company_id;
