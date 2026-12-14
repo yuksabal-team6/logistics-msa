@@ -4,6 +4,7 @@
 #
 # 처리 능력 = 측정 구간(k6 시나리오 measure)의 첫 주문 완료 시각부터 <측정 시간>초 안에 끝난 주문 수 ÷ 측정 시간
 #   - 측정 시간은 그 회차의 meta.json variables.DURATION을 쓴다 (단계를 나눠 다른 DURATION으로 다시 실행해도 맞게)
+#     run.sh를 DURATION 없이 실행하면 k6 스크립트 기본값(2m)으로 돌았으므로 2m으로 본다
 #   - 예열 구간(warmup)은 빼고, 측정이 끝난 뒤 gracefulStop 동안 마저 끝난 주문도 뺀다
 #   - 주문 결과는 가리지 않는다. A·B는 모두 성공, C는 모두 재고 부족(409)이라 각 경로의 처리 능력이 된다
 # meta.json이 있고 valid가 true인 회차만 계산한다 (검증 전에 끝난 회차, 무효 회차는 뺀다).
@@ -16,7 +17,8 @@ read_meta() {
     [ -f "$1/meta.json" ] || return 0
     node -e '
         const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-        const d = String((m.variables || {}).DURATION || "");
+        // DURATION이 없으면 k6 스크립트 기본값 (order-like-decrease.js: __ENV.DURATION || "2m")
+        const d = String((m.variables || {}).DURATION || "2m");
         const n = parseFloat(d);
         const secs = d.endsWith("m") ? n * 60 : n;
         process.stdout.write(`${m.valid === true} ${Number.isFinite(secs) ? secs : ""}`);

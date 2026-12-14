@@ -4,9 +4,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.yuksabal.hub.support.IntegrationTestSupport;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import javax.sql.DataSource;
+import java.sql.Connection;
+import java.nio.charset.StandardCharsets;
+import java.sql.PreparedStatement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +31,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class StockConcurrencyIntegrationTest extends IntegrationTestSupport {
 
     private static final int THREAD_COUNT = 20;
+
+    @Autowired
+    private DataSource dataSource;
 
     @Nested
     class 주문_차감 {
@@ -69,6 +77,25 @@ class StockConcurrencyIntegrationTest extends IntegrationTestSupport {
                 assertThat(data(result).get("remainingQuantity").asInt()).isEqualTo(7);
             });
             assertThat(currentQuantity(inventoryId)).isEqualTo(7);
+            assertThat(countOrderLogs(orderId)).isEqualTo(1);
+        }
+
+        // 마지막 재고를 가져가는 첫 차감과 그 재시도가 겹친 경우 (#305)
+        // 품절 확인을 잠금 없이 할 때 주문 로그를 재고보다 먼저 읽으면, 두 조회 사이에 첫 차감이 커밋돼
+        // "로그 없음 + 재고 0"을 보고 409를 줄 수 있다. 모든 재시도가 200이어야 한다
+        @Test
+        void 같은_주문이_마지막_재고를_동시에_차감해도_한_번만_차감하고_모두_200() throws Exception {
+            UUID productId = UUID.randomUUID();
+            UUID inventoryId = inbound(productId, 3);
+            UUID orderId = UUID.randomUUID();
+
+            List<MvcResult> results = runConcurrently(THREAD_COUNT, i -> decrease(productId, 3, orderId));
+
+            assertThat(results).allSatisfy(result -> {
+                assertThat(result.getResponse().getStatus()).isEqualTo(200);
+                assertThat(data(result).get("remainingQuantity").asInt()).isZero();
+            });
+            assertThat(currentQuantity(inventoryId)).isZero();
             assertThat(countOrderLogs(orderId)).isEqualTo(1);
         }
     }
@@ -124,6 +151,102 @@ class StockConcurrencyIntegrationTest extends IntegrationTestSupport {
                     assertThat(restored).isZero();
                 }
             }
+        }
+    }
+
+    // 품절이면 재고 행 잠금을 기다리지 않고 409 (#305)
+    // 다른 세션이 재고 행을 잠근 채로 두고 요청을 보내, 잠금이 풀리기 전에 응답이 오는지 본다
+    @Nested
+    class 품절_빠른_거절 {
+
+        @Test
+        void 품절된_재고의_새_주문은_재고_행이_잠겨_있어도_기다리지_않고_409() throws Exception {
+            UUID productId = UUID.randomUUID();
+            UUID inventoryId = inbound(productId, 2);
+            UUID orderId = UUID.randomUUID();
+
+            try (RowLock ignored = lockInventoryRow(inventoryId)) {
+                MvcResult result = sendWhileLocked(decrease(productId, 3, orderId)).get(5, TimeUnit.SECONDS);
+
+                assertThat(result.getResponse().getStatus()).isEqualTo(409);
+                // 응답 본문의 한글을 읽으려고 UTF-8로 꺼낸다 (기본은 ISO-8859-1)
+                JsonNode error = objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).get("error");
+                assertThat(error.get("code").asText()).isEqualTo("INSUFFICIENT_STOCK");
+                assertThat(error.get("details").get(0).get("reason").asText()).isEqualTo("현재 재고는 2개입니다.");
+            }
+            assertThat(currentQuantity(inventoryId)).isEqualTo(2);
+            assertThat(countOrderLogs(orderId)).isZero();
+        }
+
+        // 빠른 거절은 품절일 때만. 재고가 충분하면 지금처럼 잠금을 기다렸다가 차감한다
+        @Test
+        void 재고가_충분하면_잠금이_풀릴_때까지_기다렸다가_차감한다() throws Exception {
+            UUID productId = UUID.randomUUID();
+            UUID inventoryId = inbound(productId, 10);
+
+            Future<MvcResult> pending;
+            try (RowLock ignored = lockInventoryRow(inventoryId)) {
+                pending = sendWhileLocked(decrease(productId, 3, UUID.randomUUID()));
+                Thread.sleep(500);
+                assertThat(pending).isNotDone();
+            }
+
+            assertThat(pending.get(5, TimeUnit.SECONDS).getResponse().getStatus()).isEqualTo(200);
+            assertThat(currentQuantity(inventoryId)).isEqualTo(7);
+        }
+
+        // 품절이어도 그 주문의 로그가 있으면 잠금 경로로 가서 로그로 판단한다 (재시도·늦은 차감)
+        @Test
+        void 품절이어도_이미_차감한_주문의_재시도는_잠금을_기다렸다가_200() throws Exception {
+            UUID productId = UUID.randomUUID();
+            UUID inventoryId = inbound(productId, 3);
+            UUID orderId = UUID.randomUUID();
+            runConcurrently(1, i -> decrease(productId, 3, orderId));
+
+            Future<MvcResult> pending;
+            try (RowLock ignored = lockInventoryRow(inventoryId)) {
+                pending = sendWhileLocked(decrease(productId, 3, orderId));
+                Thread.sleep(500);
+                assertThat(pending).isNotDone();
+            }
+
+            MvcResult result = pending.get(5, TimeUnit.SECONDS);
+            assertThat(result.getResponse().getStatus()).isEqualTo(200);
+            assertThat(data(result).get("remainingQuantity").asInt()).isZero();
+            assertThat(countOrderLogs(orderId)).isEqualTo(1);
+        }
+    }
+
+    // 다른 세션(테스트 스레드의 JDBC 연결)이 재고 행을 잠그고, close하면 롤백해 잠금을 푼다
+    private RowLock lockInventoryRow(UUID inventoryId) throws Exception {
+        Connection connection = dataSource.getConnection();
+        connection.setAutoCommit(false);
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT 1 FROM hub_service.p_inventories WHERE inventory_id = ? FOR UPDATE")) {
+            statement.setObject(1, inventoryId);
+            statement.executeQuery();
+        }
+        return new RowLock(connection);
+    }
+
+    private record RowLock(Connection connection) implements AutoCloseable {
+        @Override
+        public void close() throws Exception {
+            try {
+                connection.rollback();
+            } finally {
+                connection.close();
+            }
+        }
+    }
+
+    // 잠금을 쥔 테스트 스레드는 막히면 안 되므로 요청은 다른 스레드에서 보낸다
+    private Future<MvcResult> sendWhileLocked(MockHttpServletRequestBuilder request) {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            return executor.submit(() -> mockMvc.perform(request).andReturn());
+        } finally {
+            executor.shutdown();
         }
     }
 

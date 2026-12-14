@@ -121,6 +121,59 @@ class StockInternalIntegrationTest extends IntegrationTestSupport {
             assertThat(countOrderLogs(orderId)).isEqualTo(2);
         }
 
+        // ---- 품절 빠른 거절이 기존 결과를 바꾸지 않는지 (#305) ----
+        // 재고가 부족해도 그 주문의 차감·복원 로그가 있으면 409가 아니라 지금처럼 로그로 판단해야 한다
+
+        // order가 응답을 못 받고 재시도한 경우. 409를 주면 order는 복원 없이 주문 실패로 끝나 재고만 줄어든 채 남는다
+        @Test
+        void 마지막_재고를_가져간_주문의_재시도는_재고가_0이어도_200() throws Exception {
+            UUID productId = UUID.randomUUID();
+            UUID inventoryId = inbound(productId, 3);
+            UUID orderId = UUID.randomUUID();
+            decrease(productId, 3, orderId).andExpect(status().isOk());
+
+            decrease(productId, 3, orderId)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.remainingQuantity").value(0));
+
+            assertThat(currentQuantity(inventoryId)).isZero();
+            assertThat(countOrderLogs(orderId)).isEqualTo(1);
+        }
+
+        // 복원이 먼저 처리된 주문의 늦은 차감은 품절이어도 지금처럼 변경 없이 200
+        @Test
+        void 품절_뒤_이미_복원된_주문의_늦은_차감은_409가_아니라_200() throws Exception {
+            UUID productId = UUID.randomUUID();
+            UUID inventoryId = inbound(productId, 3);
+            UUID orderId = UUID.randomUUID();
+            restore(productId, 3, orderId).andExpect(jsonPath("$.data.restoredQuantity").value(0));
+            decrease(productId, 3, UUID.randomUUID()).andExpect(status().isOk());
+
+            decrease(productId, 3, orderId)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.remainingQuantity").value(0));
+
+            assertThat(currentQuantity(inventoryId)).isZero();
+            assertThat(countOrderLogs(orderId)).isEqualTo(1);
+        }
+
+        @Test
+        void 차감과_복원이_끝난_주문의_재차감은_품절이어도_409가_아니라_200() throws Exception {
+            UUID productId = UUID.randomUUID();
+            UUID inventoryId = inbound(productId, 3);
+            UUID orderId = UUID.randomUUID();
+            decrease(productId, 3, orderId);
+            restore(productId, 3, orderId);
+            decrease(productId, 3, UUID.randomUUID()).andExpect(status().isOk());
+
+            decrease(productId, 3, orderId)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.remainingQuantity").value(0));
+
+            assertThat(currentQuantity(inventoryId)).isZero();
+            assertThat(countOrderLogs(orderId)).isEqualTo(2);
+        }
+
         // 차감한 수량은 변경 감지로 UPDATE 되고, updatedBy는 JPA Auditing이 X-User-Id 헤더로 채운다 (#273)
         @Test
         void 차감하면_요청자가_수정자로_남는다() throws Exception {
